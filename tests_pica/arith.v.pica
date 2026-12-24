@@ -1,0 +1,23 @@
+; test_wii_pica_vsh: arithmetic (o0..o6 read as raw registers)
+.fvec a
+.fvec b
+.fvec c
+.out o_0 position
+.out o_1 color
+.out o_2 normalquat
+.out o_3 view
+.out o_4 texcoord0
+.out o_5 texcoord1
+.out o_6 texcoord2
+.proc main
+	mov r1, b
+	mov r2, c
+	mul o_0, a, r1
+	mad o_1, r1, a, r2
+	dp3 o_2, a, r1
+	dp4 o_3, a, r1
+	max o_4, a, r1
+	min o_5, a, r1
+	flr o_6, a
+	end
+.end

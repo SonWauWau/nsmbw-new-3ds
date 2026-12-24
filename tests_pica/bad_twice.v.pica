@@ -1,0 +1,13 @@
+; test_wii_pica_vsh: an output component written twice (hardware rule; the shader of CIA 28-37 did this)
+.constf k(0.0, 1.0, 2.0, 0.5)
+.bool b0
+.out o_0 position
+.out o_1 texcoord0
+.proc main
+	mov o_0, k.yyyy
+	mov o_1, k.xxxx
+	jmpu !b0, skip
+	mov o_1.xy, k.yyyy
+skip:
+	end
+.end

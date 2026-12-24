@@ -1,0 +1,31 @@
+# game data, saves and anything translated or dumped from the game: never commit
+private_*/
+main.dol
+*.dol
+*.rel
+*.arc
+*.sav
+/ppc/
+/ppc_*/
+/build/
+build/
+mem*.bin
+*.bin
+
+# build output
+*.cia
+*.3dsx
+*.elf
+*.smdh
+*.o
+*.d
+*.map
+*.lst
+a.out
+/dol_dump
+/wii_analyse
+.ninja_log
+__pycache__/
+/--null
+/programs.txt
+/progs_gen.inc

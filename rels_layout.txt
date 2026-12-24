@@ -1,0 +1,9 @@
+# REL layout for rel_prelink (SMNE01). One module per line: <id> <file> <load_addr> <bss_addr>
+# All in module RAM 0x81800000-0x81DFFFFF (wii_mem.h): in +-32 MB branch range of main.dol, never used by
+# the game's allocators. Images and bss are the full sizes from the module headers (decompressed size, bssSize),
+# 64 KB / 4 KB aligned (modules ask for 16 / 8). Ends at 0x81DC887C.
+# Regenerate:  build/rel_prelink rels_layout.txt private_rels
+1 private_disc/files/rels/d_profileNP.rel.LZ  0x81800000 0x81806000
+2 private_disc/files/rels/d_basesNP.rel.LZ    0x81810000 0x81AF2000
+3 private_disc/files/rels/d_enemiesNP.rel.LZ  0x81B10000 0x81D1A000
+4 private_disc/files/rels/d_en_bossNP.rel.LZ  0x81D30000 0x81DC4000

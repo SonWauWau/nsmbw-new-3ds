@@ -1,0 +1,24 @@
+# XenonRecomp config for a Wii DOL (needs apply_wii_patch.py). Paths are relative to this file.
+[main]
+file_path = "../private/main.dol"
+out_directory_path = "../ppc"
+switch_table_file_path = "wii_switch_tables.toml"     # from wii_analyse
+wii_modules_path = "../private/rels/modules.toml"      # from rel_prelink, remove if you skip RELs
+
+# Keep every optimisation off until the game runs: the Wii runtime and wii_validate rely on
+# all registers living in PPCContext.
+skip_lr = false
+skip_msr = false
+ctr_as_local = false
+xer_as_local = false
+reserved_as_local = false
+cr_as_local = false
+non_argument_as_local = false
+non_volatile_as_local = false
+
+# Xbox 360 save/restore helpers do not exist on Wii: leave restgprlr_14_address & co unset.
+# XenonRecomp prints "ERROR: ... unspecified" for each of them; that is harmless here.
+
+# paste the `functions = [...]` list from wii_functions.toml (wii_analyse) here
+functions = [
+]

@@ -1,0 +1,27 @@
+; test_wii_pica_vsh: compares, rcp/rsq, inf * 0, relative addressing, swizzle/negate
+.fvec a
+.fvec b
+.fvec d
+.fvec e
+.fvec arr[4]
+.out o_0 position
+.out o_1 color
+.out o_2 normalquat
+.out o_3 view
+.out o_4 texcoord0
+.out o_5 texcoord1
+.out o_6 texcoord2
+.alias inx v0
+.proc main
+	mov r1, b
+	mov r2, e
+	slt o_0, a, r1
+	sge o_1, a, r1
+	rcp o_2, a.y
+	rsq o_3, b.w
+	mul o_4, d, r2
+	mova a0.x, inx.x
+	mov o_5, arr[a0.x+1]
+	mov o_6, -a.wzyx
+	end
+.end

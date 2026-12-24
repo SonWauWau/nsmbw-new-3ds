@@ -1,0 +1,17 @@
+; test_wii_pica_vsh: two mova in a row (hardware rule), b0: a nop between them
+.constf k(0.0, 1.0, 2.0, 0.5)
+.fvec arr[4]
+.bool b0
+.alias inx v0
+.out o_0 position
+.proc main
+	jmpu b0, good
+	mova a0.x, inx.x
+	mova a0.y, inx.y
+good:
+	mova a0.x, inx.x
+	nop
+	mova a0.y, inx.y
+	mov o_0, arr[a0.x]
+	end
+.end

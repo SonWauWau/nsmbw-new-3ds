@@ -1,0 +1,37 @@
+; test_wii_pica_vsh: ifu / else, jmpu, loop with aL, call
+.fvec arr[4]
+.constf k(0.0, 1.0, 2.0, 0.5)
+.alias zeros k.xxxx
+.alias ones k.yyyy
+.ivec li
+.bool b0
+.bool b1
+.out o_0 position
+.out o_1 color
+.out o_2 normalquat
+.out o_3 view
+.proc main
+	ifu b0
+		mov o_0, ones
+	.else
+		mov o_0, zeros
+	.end
+	mov r2, zeros
+	jmpu !b1, skip
+	mov r2, ones
+skip:
+	mov o_1, r2
+	mov r0, zeros
+	mov r1, zeros
+	for li
+		add r0, ones, r0
+		add r1, arr[aL], r1
+	.end
+	mov o_2, r0
+	call sub
+	mov o_3, r1
+	end
+.end
+.proc sub
+	add r1.w, k.w, r1.w
+.end

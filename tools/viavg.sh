@@ -1,0 +1,3 @@
+#!/bin/sh
+# average guest retraces per second in four windows of the scripted Azahar run (build/azahar_args_11.txt), per log: tools/viavg.sh LOG...
+for f in "$@"; do printf '%-52s' "$(basename "$f")"; grep -oE 'retrace [0-9]+ t [0-9.]+ s:' "$f" | awk 'function a(p,q,n){ if((p in t)&&(q in t)) printf "%s %5.1f  ", n, (q-p)/(t[q]-t[p]) } {t[$2]=$4} END{a(720,840,"title"); a(960,1260,"files"); a(1380,1680,"map"); a(2280,3060,"1-1"); print ""}'; done

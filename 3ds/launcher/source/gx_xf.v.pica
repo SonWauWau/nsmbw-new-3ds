@@ -1,0 +1,340 @@
+; gx_xf.v.pica - vertex shader of gx_citro.c (replaces gx_pass.v.pica). Two modes, bool b_xf:
+;
+; pass (b_xf false): the vertex was transformed on the CPU (wii_gx.c reference/fast path, or a gx_citro.c quad):
+;   v0 position float4 (wii_gx.h neutral clip space), v1 color ubyte4 0..255, v2..v4 texcoords float2 (units 0..2)
+;   outpos = proj * v0, outclr = v1 / 255, texcoords passed through.
+;
+; xf (b_xf true): the GX vertex transform on the GPU from the raw GX attributes (wii_gx.c xf_run, WiiGxXf in wii_gx.h):
+;   v0 position (as stored, any format; * pscale, pscale.w = 1), v1 vertex color 0..255 (or a fixed value),
+;   v2..v4 the texgen source of unit 0..2 (position, normal or a texcoord, as stored; * uNs + uNo),
+;   v5 matrix rows (x position, y unit 0, z unit 1, w unit 2) per vertex or fixed.
+;   xfm = GX XF memory rows 0..65 (position and texture matrices, XF 0x000-0x107); proj = the backend's matrix times
+;   the GX projection + viewport (view space -> neutral clip space -> render target).
+;   It computes what wii_gx.c transform() computes for the draws of its fast path (no lights, texgen type 0 from
+;   position / normal / texcoords, dual texgen with normalize), in float (Azahar: float32; hardware: float24).
+;   Checked on the host by tools/gx_replay --xf (wii_pica_vsh.c runs this binary) against the CPU transform.
+;
+;   v5 matrix rows (x position, y unit 0, z unit 1, w unit 2).
+;
+; Hardware run 6 (New 2DS XL, 2026-12-14): every xf draw with a texture drew NOTHING (LCD dump: the quad area one
+; colour), untextured xf draws and the pass mode drew right; Azahar draws all. Hardened here without knowing which
+; part the hardware takes differently (gx_citro.c tests input layouts on the strap screen on top):
+;   - no relative addressing with a0.y: one mova a0.x per matrix lookup (position, unit 0, 1, 2);
+;   - a mova is never next to another mova and a0 is used 2+ instructions after its mova;
+;   - nothing depends on components an attribute does not have: position w = 1 in the shader, pscale.z = 0 for XY
+;     positions and uNs = 0 for missing source components (wii_gx.c), so the loader's fill values do not matter.
+;
+;
+; Hardware run 7 (New 2DS XL, CIA 37, 2026-12-22): the same result with the version hardened as above. Cause found with
+; the rules in 3dbrew "GPU/Pitfalls": every component of a configured output must be written exactly ONCE. Textured units
+; did "mov outtcN, zeros" and later "mul outtcN.xy, ...": .xy twice. Untextured units and the pass mode wrote it once,
+; and those drew. Now each output has one write on every path (texcoords collect in r7). wii_pica_vsh.c fails on a
+; second write, on a missing one and on two mova in a row, so gx_replay --xf and the tests catch it on the host.
+;
+; fast (b_fast true, 2026-12-22): the xf mode with everything that is the same for the whole draw folded on the CPU
+; (wii_xf_fold.c says when that is possible). 14 instructions a vertex instead of ~95: on the 2DS (hardware run 8) the
+; GPU was the limit, 46 ms a frame on the world map. Its 12 vectors lie over proj .. u0p[0] (c66 ..): the names below are
+; those registers, in this order; whoever used the short path must send the general path's vectors again before using it.
+; dph takes the source's w as 1, so what the vertex loader puts there does not matter. Each texcoord output is written
+; once (x and z the same, y and w the same; z and w are not used).
+;
+; fast with normals (b_fast true, b_xf false): for light maps (normalised normals) under a matrix that is no rotation x
+; scale, and for animated characters (b_skin: matrix rows per vertex, v5, position and normals; the other texcoords have one
+; matrix for the draw). The normal comes in v6 and is transformed and normalised once for all units with b_normN.
+; 25 / 35 instructions. f_nrm[3]: the normal matrix rows; with b_skin instead f_nscale (position scale), f_nscale of the
+; normal, f_sel (which component of v5.yzw is the normal's row): the aliases f_ps, f_ns, f_sel. xfm must be up to date then.
+;
+; Uniform layout: wii_gx.h WiiGxXf + gx_citro.c / gx_replay.c take every location from the SHBIN by name.
+
+.fvec xfm[66]
+.fvec proj[4]
+.fvec pscale
+.fvec csel
+.fvec cmat
+.fvec casel
+.fvec cacst
+.fvec u0s
+.fvec u0o
+.fvec u0p[3]
+.fvec u0k
+.fvec u1s
+.fvec u1o
+.fvec u1p[3]
+.fvec u1k
+.fvec u2s
+.fvec u2o
+.fvec u2p[3]
+.fvec u2k
+
+.constf consts(0.0, 1.0, 0.00392156862745098, 0.5)
+.constf eps(1e-9, 1e-18, 0.0, 0.0)
+.alias zeros  consts.xxxx
+.alias ones   consts.yyyy
+.alias rcp255 consts.zzzz
+.alias half   consts.wwww
+.alias eps1   eps.xxxx
+.alias eps2   eps.yyyy
+
+.bool b_xf
+.bool b_u0
+.bool b_u1
+.bool b_u2
+.bool b_stq0
+.bool b_stq1
+.bool b_stq2
+.bool b_dual0
+.bool b_dual1
+.bool b_dual2
+.bool b_norm0
+.bool b_norm1
+.bool b_norm2
+.bool b_fast
+.bool b_skin
+
+.out outpos position
+.out outclr color
+.out outtc0 texcoord0
+.out outtc1 texcoord1
+.out outtc2 texcoord2
+
+.alias inpos  v0
+.alias inclr  v1
+.alias insrc0 v2
+.alias insrc1 v3
+.alias insrc2 v4
+.alias inidx  v5
+.alias innrm  v6
+
+.alias f_pos   proj
+.alias f_cmul  pscale
+.alias f_cadd  csel
+.alias f_t0s   cmat
+.alias f_t0t   casel
+.alias f_t1s   cacst
+.alias f_t1t   u0s
+.alias f_t2s   u0o
+.alias f_t2t   u0p
+.alias f_nrm0  u0p[1]
+.alias f_nrm1  u0p[2]
+.alias f_nrm2  u0k
+.alias f_ps    u0p[1]
+.alias f_ns    u0p[2]
+.alias f_sel   u0k
+
+.proc main
+	jmpu b_fast, fast
+	jmpu !b_xf, pass
+
+	; ---- position: view = xfm[row .. row+2] * (pos * pscale, 1); out = proj * (view, 1)
+	mova a0.x, inidx.x
+	mul r0.xyz, pscale, inpos
+	mov r0.w, ones
+	dp4 r1.x, xfm[a0.x], r0
+	dp4 r1.y, xfm[a0.x+1], r0
+	dp4 r1.z, xfm[a0.x+2], r0
+	mov r1.w, ones
+	dp4 outpos.x, proj[0], r1
+	dp4 outpos.y, proj[1], r1
+	dp4 outpos.z, proj[2], r1
+	dp4 outpos.w, proj[3], r1
+
+	; ---- color: material = vertex * csel + cmat; lit without lights = floor(material * ambient + 0.5),
+	;      ambient = vertex * casel + cacst (unlit components: casel 0, cacst 1)
+	mul r2, csel, inclr
+	add r2, cmat, r2
+	mul r3, casel, inclr
+	add r3, cacst, r3
+	mul r2, r2, r3
+	add r2, half, r2
+	flr r2, r2
+	mul outclr, rcp255, r2
+
+	; ---- texgen unit 0 (matrix row inidx.y)
+	mov r7, zeros
+	jmpu !b_u0, unit1
+	mova a0.x, inidx.y
+	mul r4, u0s, insrc0
+	add r4, u0o, r4
+	mov r5, ones
+	dp4 r5.x, xfm[a0.x], r4
+	dp4 r5.y, xfm[a0.x+1], r4
+	ifu b_stq0
+		dp4 r5.z, xfm[a0.x+2], r4
+	.end
+	ifu b_dual0
+		ifu b_norm0
+			dp3 r6.x, r5, r5
+			max r6.x, eps2, r6.x
+			rsq r6.x, r6.x
+			mul r5.xyz, r5, r6.x
+		.end
+		dp4 r6.x, u0p[0], r5
+		dp4 r6.y, u0p[1], r5
+		dp4 r6.z, u0p[2], r5
+		mov r5.xyz, r6
+	.end
+	max r6.x, r5.z, -r5.z
+	slt r6.y, eps1, r6.x
+	add r6.z, -eps1, r5.z
+	mad r6.w, r6.y, r6.z, eps1
+	rcp r6.w, r6.w
+	mul r5.xy, r5, r6.w
+	mul r7.xy, u0k, r5
+
+unit1:
+	mov outtc0, r7
+	; ---- texgen unit 1 (matrix row inidx.z)
+	mov r7, zeros
+	jmpu !b_u1, unit2
+	mova a0.x, inidx.z
+	mul r4, u1s, insrc1
+	add r4, u1o, r4
+	mov r5, ones
+	dp4 r5.x, xfm[a0.x], r4
+	dp4 r5.y, xfm[a0.x+1], r4
+	ifu b_stq1
+		dp4 r5.z, xfm[a0.x+2], r4
+	.end
+	ifu b_dual1
+		ifu b_norm1
+			dp3 r6.x, r5, r5
+			max r6.x, eps2, r6.x
+			rsq r6.x, r6.x
+			mul r5.xyz, r5, r6.x
+		.end
+		dp4 r6.x, u1p[0], r5
+		dp4 r6.y, u1p[1], r5
+		dp4 r6.z, u1p[2], r5
+		mov r5.xyz, r6
+	.end
+	max r6.x, r5.z, -r5.z
+	slt r6.y, eps1, r6.x
+	add r6.z, -eps1, r5.z
+	mad r6.w, r6.y, r6.z, eps1
+	rcp r6.w, r6.w
+	mul r5.xy, r5, r6.w
+	mul r7.xy, u1k, r5
+
+unit2:
+	mov outtc1, r7
+	; ---- texgen unit 2 (matrix row inidx.w)
+	mov r7, zeros
+	jmpu !b_u2, done
+	mova a0.x, inidx.w
+	mul r4, u2s, insrc2
+	add r4, u2o, r4
+	mov r5, ones
+	dp4 r5.x, xfm[a0.x], r4
+	dp4 r5.y, xfm[a0.x+1], r4
+	ifu b_stq2
+		dp4 r5.z, xfm[a0.x+2], r4
+	.end
+	ifu b_dual2
+		ifu b_norm2
+			dp3 r6.x, r5, r5
+			max r6.x, eps2, r6.x
+			rsq r6.x, r6.x
+			mul r5.xyz, r5, r6.x
+		.end
+		dp4 r6.x, u2p[0], r5
+		dp4 r6.y, u2p[1], r5
+		dp4 r6.z, u2p[2], r5
+		mov r5.xyz, r6
+	.end
+	max r6.x, r5.z, -r5.z
+	slt r6.y, eps1, r6.x
+	add r6.z, -eps1, r5.z
+	mad r6.w, r6.y, r6.z, eps1
+	rcp r6.w, r6.w
+	mul r5.xy, r5, r6.w
+	mul r7.xy, u2k, r5
+done:
+	mov outtc2, r7
+	end
+
+	; ---- pass mode
+pass:
+	dp4 outpos.x, proj[0], inpos
+	dp4 outpos.y, proj[1], inpos
+	dp4 outpos.z, proj[2], inpos
+	dp4 outpos.w, proj[3], inpos
+	mul outclr, rcp255, inclr
+	mov outtc0, insrc0
+	mov outtc1, insrc1
+	mov outtc2, insrc2
+	end
+
+	; ---- fast mode
+fast:
+	jmpu !b_xf, nrm
+	dph outpos.x, inpos, f_pos[0]
+	dph outpos.y, inpos, f_pos[1]
+	dph outpos.z, inpos, f_pos[2]
+	dph outpos.w, inpos, f_pos[3]
+	mul r0, f_cmul, inclr
+	dph outtc0.xz, insrc0, f_t0s
+	dph outtc0.yw, insrc0, f_t0t
+	add outclr, f_cadd, r0
+	dph outtc1.xz, insrc1, f_t1s
+	dph outtc1.yw, insrc1, f_t1t
+	dph outtc2.xz, insrc2, f_t2s
+	dph outtc2.yw, insrc2, f_t2t
+	end
+
+	; ---- fast mode with normals
+nrm:
+	ifu b_skin
+		mova a0.x, inidx.x
+		mul r0.xyz, f_ps, inpos
+		mov r0.w, ones
+		mul r3.xyz, f_ns, innrm
+		dp4 r1.x, xfm[a0.x], r0
+		dp4 r1.y, xfm[a0.x+1], r0
+		dp4 r1.z, xfm[a0.x+2], r0
+		dp3 r2.x, f_sel, inidx.yzww
+		mov r3.w, ones
+		dph outpos.x, r1, f_pos[0]
+		mova a0.x, r2.x
+		dph outpos.y, r1, f_pos[1]
+		dph outpos.z, r1, f_pos[2]
+		dph outpos.w, r1, f_pos[3]
+		dp4 r5.x, xfm[a0.x], r3
+		dp4 r5.y, xfm[a0.x+1], r3
+		dp4 r5.z, xfm[a0.x+2], r3
+	.else
+		dph outpos.x, inpos, f_pos[0]
+		dph outpos.y, inpos, f_pos[1]
+		dph outpos.z, inpos, f_pos[2]
+		dph outpos.w, inpos, f_pos[3]
+		dph r5.x, innrm, f_nrm0
+		dph r5.y, innrm, f_nrm1
+		dph r5.z, innrm, f_nrm2
+	.end
+	mul r4, f_cmul, inclr
+	dp3 r6.x, r5, r5
+	add outclr, f_cadd, r4
+	rsq r6.x, r6.x
+	mul r5.xyz, r5, r6.x
+	ifu b_norm0
+		dph outtc0.xz, r5, f_t0s
+		dph outtc0.yw, r5, f_t0t
+	.else
+		dph outtc0.xz, insrc0, f_t0s
+		dph outtc0.yw, insrc0, f_t0t
+	.end
+	ifu b_norm1
+		dph outtc1.xz, r5, f_t1s
+		dph outtc1.yw, r5, f_t1t
+	.else
+		dph outtc1.xz, insrc1, f_t1s
+		dph outtc1.yw, insrc1, f_t1t
+	.end
+	ifu b_norm2
+		dph outtc2.xz, r5, f_t2s
+		dph outtc2.yw, r5, f_t2t
+	.else
+		dph outtc2.xz, insrc2, f_t2s
+		dph outtc2.yw, insrc2, f_t2t
+	.end
+	end
+.end
