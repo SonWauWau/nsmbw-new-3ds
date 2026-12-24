@@ -26,24 +26,34 @@ Work in progress. Numbers are from a New 2DS XL with an earlier build (CIA 43 / 
 
 The old 3DS and 2DS are not supported.
 
-## Building
+## Get it running
 
-These steps come from the development machine (Ubuntu 24.04 in WSL2) and have not been tried on a fresh one.
-You need clang, CMake, Ninja, Python 3, [devkitPro](docs/INSTALL_DEVKITPRO.md) and
-[XenonRecomp](https://github.com/hedge-dev/XenonRecomp) cloned to `~/XenonRecomp`.
+**You need:** a New 3DS or New 2DS XL with Luma3DS and FBI, your own game in [Dolphin](https://dolphin-emu.org), and Ubuntu
+(on Windows: WSL2).
+
+**1. Install the tools** (once)
 
 ```sh
-./setup.sh && cd build/tree                      # puts the sources side by side
-python3 disc_import.py <extracted data partition>
-python3 nand_import.py "<Dolphin Emulator>/Wii"
-cp private_disc/sys/main.dol .                   # check where your extraction put main.dol
-./rerun_all.sh                                   # patch XenonRecomp, run the tests, translate the game
-python3 tools/ppc_opt.py
-PPC=ppc_opt 3ds/launcher/build_3ds.sh            # -> build/3ds/nsmbw.cia
-3ds/launcher/make_sd.sh <SD card root>           # game files -> SD:/nsmbw/
+sudo apt install git clang gcc g++ cmake ninja-build python3
 ```
 
-Install the CIA with FBI. For sound, dump the DSP firmware once (Rosalina menu, Miscellaneous options).
+Also [devkitPro](docs/INSTALL_DEVKITPRO.md) with `3ds-dev`, and
+[makerom](https://github.com/3DSGuy/Project_CTR/releases) in your PATH.
+
+**2. Extract your game.** In Dolphin: right-click the game > Properties > Filesystem > Data Partition > Extract Entire Partition.
+
+**3. Build**
+
+```sh
+git clone https://github.com/SonWauWau/nsmbw-new-3ds && cd nsmbw-new-3ds
+./build.sh <extracted partition> "<Dolphin Emulator>/Wii" <SD card>
+```
+
+That makes `nsmbw.cia` and copies the game files to the SD card. Install the CIA with FBI.
+
+For sound, once: Rosalina menu (L + Down + Select) > Miscellaneous options > Dump DSP firmware.
+
+*The script was run from a clean copy on the development machine, not yet on a second computer.*
 
 ## Controls
 
@@ -65,7 +75,7 @@ Install the CIA with FBI. For sound, dump the DSP firmware once (Rosalina menu, 
 | `recompiler/` | XenonRecomp patches, analysis, REL linking, data import |
 | `3ds/` | 3DS launcher, shaders, CIA build |
 | `tools/` | profiling, optimizer, test helpers |
-| `tests/` | `./run_all_tests.sh` inside `build/tree` |
+| `tests/` | run `./setup.sh`, then `./run_all_tests.sh` in `build/tree` |
 | `docs/` | [how the recompiler works](docs/RECOMPILER.md) |
 
 ## Credits
